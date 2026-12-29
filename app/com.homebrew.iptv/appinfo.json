@@ -1,6 +1,6 @@
 {
   "id": "com.homebrew.iptv",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "vendor": "Created by aning and Cipher Amir with Claude",
   "type": "web",
   "main": "index.html",
