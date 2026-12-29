@@ -99,12 +99,25 @@
     });
     return a;
   }
+  // Green jumps back to the channel watched before this one. Channels only zapped past don't count.
+  var WATCHED_MS = 10000, prevName = load('prev', null);
+  function setPrev(ch) { prevName = ch.name; save('prev', prevName); }
+  function byName(name) { return channels.filter(function (c) { return c.name === name; })[0]; }
+  function lastChannel() {
+    var to = byName(prevName), from = channels[cur];
+    if (!to || to === from) return toast('No previous channel yet');
+    if (!shownCh(to)) return toast(to.name + ' isn’t playing right now');
+    tune(channels.indexOf(to));
+    if (from) setPrev(from);                             // Green again returns
+  }
   function tune(idx, keepBanner) {
     if (channels.length && !channels.some(shownCh)) { deadMap = {}; tempHidden = {}; save('dead', deadMap); }   // everything hidden: start over
     if (!channels.length) return setStatus('No channels in the list.\nBlue → Settings → Reload channels.', true);
     var dir = idx < cur ? -1 : 1;
     idx = (idx + channels.length) % channels.length;
     while (!shownCh(channels[idx])) idx = (idx + dir + channels.length) % channels.length;   // hidden (not playing) channels are skipped
+    var old = channels[cur];
+    if (old && old !== channels[idx] && attempt && attempt.ch === old && attempt.playedAt && Date.now() - attempt.playedAt > WATCHED_MS) setPrev(old);
     cur = idx;
     var ch = channels[idx];
     save('last', ch.name);
@@ -207,7 +220,7 @@
   video.addEventListener('playing', function () {
     clearTimeout(watchTm); clearTimeout(stallTm);
     failStreak = 0;
-    if (attempt) attempt.played = true;
+    if (attempt) { attempt.played = true; attempt.playedAt = attempt.playedAt || Date.now(); }
     if (pendingDead.length) { pendingDead.forEach(function (n) { deadMap[n] = Date.now(); }); pendingDead = []; save('dead', deadMap); }
     if (attempt && deadMap[attempt.ch.name]) { delete deadMap[attempt.ch.name]; save('dead', deadMap); }
     setStatus(null); setState('● Live' + (video.videoHeight ? ' · ' + video.videoHeight + 'p' : ''), 'live');
@@ -246,7 +259,7 @@
   var epg = {}, guideRetry = 0;
   function loadGuide() {
     fetchText(GUIDE_URL + '?t=' + Math.floor(Date.now() / 3600e3), 60000).then(function (t) {
-      epg = (JSON.parse(t).channels) || {}; clearTimeout(guideRetry);
+      epg = (JSON.parse(t).channels) || {}; clearTimeout(guideRetry); syncReminders();
       if (!$('banner').classList.contains('hidden')) showEpg();
       if (!$('guide').classList.contains('hidden')) renderGuide();
     }).catch(function () { clearTimeout(guideRetry); guideRetry = setTimeout(loadGuide, 60000); });   // network not up yet: try again
@@ -274,9 +287,86 @@
     $('e-next').textContent = nn.next ? nn.next[2] : '';
     box.classList.remove('hidden');
   }
-  var gg = 0, gf = 0, GROWS = 7;
+  // ---------- reminders ----------
+  // Yellow in the guide lists the channel's coming shows; the chosen ones pop up here when they start (app open).
+  var rems = load('reminders', []), popup = null, popupTm, pk = null, LATE = 20 * 60;   // {ch, t, end, title}, seconds
+  function nowS() { return Date.now() / 1000; }
+  function remIndex(name, p) { for (var i = 0; i < rems.length; i++) if (rems[i].ch === name && rems[i].t === p[0] && rems[i].title === p[2]) return i; return -1; }
+  function hasRem(ch, p) { return remIndex(ch.name, p) >= 0; }
+  function syncReminders() {   // a new guide may have moved a show: follow it
+    rems.forEach(function (r) {
+      var best = null;
+      (listing(byName(r.ch)) || []).forEach(function (p) {
+        if (p[2] === r.title && Math.abs(p[0] - r.t) <= 2 * 3600 && (!best || Math.abs(p[0] - r.t) < Math.abs(best[0] - r.t))) best = p;
+      });
+      if (best && r.t > nowS()) { r.t = best[0]; r.end = best[1]; }
+    });
+    save('reminders', rems);
+  }
+  function checkReminders() {
+    if (document.hidden || popup || !channels.length || !$('settings').classList.contains('hidden') || pk) return;   // busy: next check
+    var t = nowS(), keep = rems.filter(function (r) { return t < Math.min(r.end, r.t + LATE); });   // missed ones are dropped
+    var due = keep.filter(function (r) { return r.t <= t && byName(r.ch); }).sort(function (a, b) { return a.t - b.t; })[0];
+    if (due) keep.splice(keep.indexOf(due), 1);
+    if (keep.length !== rems.length) { rems = keep; save('reminders', rems); }
+    if (!due) return;
+    var ch = byName(due.ch);
+    if (ch === channels[cur]) return toast(due.title + ' is starting now', 6000);
+    popup = { ch: ch, at: Date.now() };
+    $('r-title').textContent = due.title;
+    $('r-ch').textContent = ch.num + '  ' + ch.name + ' · ' + (t - due.t < 90 ? 'starting now' : 'started ' + Math.round((t - due.t) / 60) + ' min ago');
+    $('remind').classList.remove('hidden');
+    popupTm = setTimeout(closePopup, 60000);
+  }
+  function closePopup() { clearTimeout(popupTm); popup = null; $('remind').classList.add('hidden'); }
+  function watchPopup() {
+    var ch = popup.ch; closePopup(); closeGuide(); closeList();
+    delete deadMap[ch.name]; delete tempHidden[ch.name]; save('dead', deadMap);   // asked for: try it even if it failed before
+    var i = channels.indexOf(byName(ch.name)); if (i >= 0) tune(i);
+  }
+  $('r-watch').onclick = function () { if (popup) watchPopup(); };
+  $('r-close').onclick = closePopup;
+  setInterval(checkReminders, 10000);
+
+  function openPicker(ch) {
+    var t = nowS(), items = (listing(ch) || []).filter(function (p) { return p[0] > t; }).slice(0, 7);
+    if (!items.length) return toast('No coming shows listed for ' + (ch ? ch.name : 'this channel'));
+    pk = { ch: ch, items: items, i: 0 }; $('picker').classList.remove('hidden'); renderPicker();
+  }
+  function closePicker() { pk = null; $('picker').classList.add('hidden'); if (!$('guide').classList.contains('hidden')) renderGuide(); }
+  function renderPicker() {
+    $('p-ch').textContent = 'Remind me · ' + pk.ch.name;
+    $('p-items').innerHTML = pk.items.map(function (p, i) {
+      return '<div class="prow' + (i === pk.i ? ' focus' : '') + '" data-i="' + i + '"><small>' + manilaTime(new Date(p[0] * 1000)) + '</small><span>' + esc(p[2]) + '</span>' +
+        (hasRem(pk.ch, p) ? '<em class="tag">REMINDER ON</em>' : '') + '</div>';
+    }).join('');
+    [].forEach.call($('p-items').children, function (el) {
+      el.onclick = function () { pk.i = +el.getAttribute('data-i'); pickerKey(K.OK); };
+      el.onmousemove = function () { var i = +el.getAttribute('data-i'); if (pk && i !== pk.i) { pk.i = i; renderPicker(); } };
+    });
+  }
+  function pickerKey(k) {
+    var n = pk.items.length;
+    if (k === K.UP) { pk.i = (pk.i - 1 + n) % n; renderPicker(); }
+    else if (k === K.DOWN) { pk.i = (pk.i + 1) % n; renderPicker(); }
+    else if (k === K.OK) {
+      var p = pk.items[pk.i], at = remIndex(pk.ch.name, p);
+      if (at >= 0) rems.splice(at, 1); else rems.push({ ch: pk.ch.name, t: p[0], end: p[1], title: p[2] });
+      save('reminders', rems); renderPicker();
+      toast(at >= 0 ? 'Reminder removed' : 'Reminder on for ' + manilaTime(new Date(p[0] * 1000)) + ' (keep the app open)', 3000);
+    }
+    else if (k === K.BACK || k === K.ESC || k === K.YELLOW) closePicker();
+    else return false;
+    return true;
+  }
+
+  var gg = 0, gf = 0, gCh = null, GROWS = 7, MOVIES = 'Movies on now';
+  function isMovieNow(ch) {   // on a movie channel and long enough to be a film (not a 30-60 min paid programme)
+    var nn = ch.groups.some(function (g) { return /movie/i.test(g); }) && nowNext(ch), len = nn && nn.now ? nn.now[1] - nn.now[0] : 0;
+    return len > 62 * 60 && len < 4 * 3600;
+  }
   function openGuide() {
-    closeList(); groups = groupList(); if (gg >= groups.length) gg = 0;
+    closeList(); groups = groupList(); groups.splice(1, 0, MOVIES); if (gg >= groups.length) gg = 0;
     var items = guideItems(), i = items.indexOf(channels[cur]); gf = i >= 0 ? i : 0;
     $('banner').classList.add('hidden'); $('guide').classList.remove('hidden'); renderGuide();
     if (!Object.keys(epg).length) loadGuide();
@@ -284,6 +374,7 @@
   function closeGuide() { $('guide').classList.add('hidden'); }
   function guideItems() {
     var g = groups[gg] || 'All channels', ok = channels.filter(shownCh);
+    if (g === MOVIES) return ok.filter(isMovieNow).sort(function (a, b) { return nowNext(b).now[0] - nowNext(a).now[0] || a.num - b.num; });   // just started first
     if (g === 'All channels') return ok;
     if (g === '★ Favorites') return ok.filter(isFav);
     return ok.filter(function (ch) { return ch.groups.indexOf(g) >= 0; });
@@ -291,24 +382,25 @@
   function laterHtml(ch) {   // what follows Now and Next on the chosen channel
     var nn = nowNext(ch), p = listing(ch) || [], after = nn && nn.next ? p.indexOf(nn.next) : -1;
     var more = after < 0 ? [] : p.slice(after + 1, after + 5);
-    return more.length ? '<b>Later</b>' + more.map(function (x) { return '<span><small>' + manilaTime(new Date(x[0] * 1000)) + '</small>' + esc(x[2]) + '</span>'; }).join('') : '';
+    return more.length ? '<b>Later</b>' + more.map(function (x) { return '<span><small>' + manilaTime(new Date(x[0] * 1000)) + '</small>' + esc(x[2]) + (hasRem(ch, x) ? '<em class="tag">ON</em>' : '') + '</span>'; }).join('') : '';
   }
   function renderGuide() {
     var items = guideItems();
-    $('g-group').textContent = 'Guide · ' + groups[gg] + ' (' + items.length + ')';
+    $('g-group').textContent = (groups[gg] === MOVIES ? '' : 'Guide · ') + groups[gg] + ' (' + items.length + ')';
     $('g-clock').innerHTML = manilaTime() + '<small>Manila</small>';
     if (gf >= items.length) gf = Math.max(0, items.length - 1);
+    gCh = items[gf];
     var first = Math.max(0, Math.min(gf - 2, items.length - GROWS)), html = '';
     for (var i = first; i < Math.min(items.length, first + GROWS); i++) {
       var ch = items[i], nn = nowNext(ch);
       html += '<div class="grow' + (i === gf ? ' focus' : '') + (ch === channels[cur] ? ' cur' : '') + '" data-i="' + i + '">' +
         '<div class="ch"><span class="n">' + ch.num + '</span><span class="lg">' + logoHtml(ch) + '</span><span class="nm">' + esc(ch.name) + '</span></div>' +
-        (nn && nn.now ? '<div class="pt"><small>' + span(nn.now) + '</small>' + esc(nn.now[2]) + '<div class="pbar"><i style="width:' + pct(nn.now) + '%"></i></div></div>'
-          : '<div class="pt none">' + (nn ? 'Off air' : 'No guide information') + '</div>') +
-        (nn && nn.next ? '<div class="pn"><small>' + manilaTime(new Date(nn.next[0] * 1000)) + '</small>' + esc(nn.next[2]) + '</div>' : '<div class="pn"></div>') + '</div>';
+        (nn && nn.now ? '<div class="pt"><small>' + span(nn.now) + ' · ' + Math.max(1, Math.round((nn.now[1] - nowS()) / 60)) + ' min left</small>' + esc(nn.now[2]) + '<div class="pbar"><i style="width:' + pct(nn.now) + '%"></i></div></div>'
+          : (nn ? '<div class="pt none">Off air</div>' : '<div class="pt live"><i></i>Live now</div>')) +
+        (nn && nn.next ? '<div class="pn"><small>' + manilaTime(new Date(nn.next[0] * 1000)) + '</small>' + esc(nn.next[2]) + (hasRem(ch, nn.next) ? '<em class="tag">REMINDER ON</em>' : '') + '</div>' : '<div class="pn">' + (nn ? '' : 'No schedule from this channel') + '</div>') + '</div>';
     }
     $('g-later').innerHTML = laterHtml(items[gf]);
-    $('g-items').innerHTML = html || '<div class="grow"><span class="none">No channels here.</span></div>';
+    $('g-items').innerHTML = html || '<div class="grow"><span class="none">' + (groups[gg] === MOVIES ? 'No movies listed right now.' : 'No channels here.') + '</span></div>';
     [].forEach.call($('g-items').querySelectorAll('.grow[data-i]'), function (el) {
       el.onclick = function () { gf = +el.getAttribute('data-i'); guideKey(K.OK); };
       el.onmousemove = function () { var i = +el.getAttribute('data-i'); if (i !== gf) { gf = i; renderGuide(); } };
@@ -322,11 +414,13 @@
     else if (k === K.CH_DOWN || k === K.CH_DOWN2) { gf = Math.max(0, Math.min(items.length - 1, gf + GROWS)); renderGuide(); }
     else if (k === K.LEFT || k === K.RIGHT) { gg = (gg + (k === K.RIGHT ? 1 : -1) + groups.length) % groups.length; gf = 0; renderGuide(); }
     else if (k === K.OK) { var ch = items[gf]; if (ch) { closeGuide(); tune(channels.indexOf(ch)); } }
+    else if (k === K.YELLOW) { if (items[gf]) openPicker(items[gf]); }
     else if (k === K.BACK || k === K.ESC || k === K.RED || k === K.GUIDE) closeGuide();
     else return false;
     return true;
   }
-  setInterval(function () { if (!$('guide').classList.contains('hidden')) renderGuide(); if (!$('banner').classList.contains('hidden')) showEpg(); }, 30000);
+  $('g-later').onclick = function () { if (gCh) openPicker(gCh); };
+  setInterval(function () { if (!$('guide').classList.contains('hidden')) { var i = guideItems().indexOf(gCh); if (i >= 0) gf = i; renderGuide(); } if (!$('banner').classList.contains('hidden')) showEpg(); }, 30000);
   setInterval(loadGuide, 3 * 3600e3);
 
   // ---------- on-screen info ----------
@@ -570,7 +664,11 @@
   }
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode, used = true;
-    if (!$('settings').classList.contains('hidden')) { used = dialogKey($('settings'), k, closeSettings); }
+    if (popup && (k === K.OK || k === K.BACK || k === K.ESC)) {       // the first moment ignores OK: it was meant for something else
+      if (k !== K.OK) closePopup(); else if (Date.now() - popup.at > 1000) watchPopup();
+    }
+    else if (pk) { used = pickerKey(k); }
+    else if (!$('settings').classList.contains('hidden')) { used = dialogKey($('settings'), k, closeSettings); }
     else if (!$('guide').classList.contains('hidden')) { used = guideKey(k); }
     else if (!$('list').classList.contains('hidden') && (k === K.RED || k === K.GUIDE)) { closeList(); openGuide(); }
     else if (!$('list').classList.contains('hidden')) { used = listKey(k); }
@@ -578,7 +676,8 @@
     else if (k === K.UP || k === K.CH_UP || k === K.CH_UP2) tune(cur + 1);
     else if (k === K.DOWN || k === K.CH_DOWN || k === K.CH_DOWN2) tune(cur - 1);
     else if (k === K.OK) { if (attempt && attempt.stuck) { attempt.stuck = false; tune(cur); } else openList(); }
-    else if (k === K.LEFT || k === K.GREEN) openList();
+    else if (k === K.LEFT) openList();
+    else if (k === K.GREEN) lastChannel();
     else if (k === K.RIGHT || k === K.INFO) showBanner();
     else if (k === K.YELLOW) { if (channels[cur]) toggleFav(channels[cur]); }
     else if (k === K.BLUE) openSettings();

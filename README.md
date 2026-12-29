@@ -33,6 +33,10 @@ i.mjh.nz, epgshare01), squeezed into a small `guide/guide.json` by a GitHub Acti
 (`.github/workflows/guide.yml`, `tools/build_guide.py`). Most movie and news channels have listings; the local
 Philippine channels don't publish any.
 
+**Movies on now** (▶ in the guide) lists the films playing at the moment, just started first, with the minutes left.
+**Reminders:** Yellow in the guide lists the channel's coming shows; the ones you turn on pop up when they start, and OK
+switches to them. They work while the app is open.
+
 ## Picture quality
 
 The app reads each channel's quality list and starts straight on **1080p** (or the best the channel offers, some only
@@ -46,11 +50,12 @@ again after a day, so the list only shows channels that work.
 |---|---|
 | ▲ / ▼, CH+ / CH− | Next / previous channel |
 | 0–9 | Type a channel number |
-| OK, ◀, Green | Channel list (◀ ▶ switch category, OK watch) |
+| OK, ◀ | Channel list (◀ ▶ switch category, OK watch) |
 | ▶, Info | Channel info |
-| Yellow | Add / remove favorite (★ Favorites category) |
+| Green | Back to the channel you were watching before (again to return) |
+| Yellow | Add / remove favorite (★ Favorites category); in the guide: remind me of a coming show |
 | Blue | Settings (playlist URL, scan for new channels, reload) |
-| Red, Guide | Programme guide (Now / Next for every channel, Philippine time) |
+| Red, Guide | Programme guide (Now / Next / Later for every channel, **Movies on now**, Philippine time) |
 | Back twice | Exit |
 
 The last channel you watched starts when you open the app.

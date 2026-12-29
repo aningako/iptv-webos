@@ -21,7 +21,7 @@
       <div class="bar"><i id="e-bar"></i></div><div class="next"><span class="tm" id="e-next-tm"></span><span id="e-next"></span></div></div>
   </div>
   <div id="b-clock"></div>
-  <div class="keys">OK channels · ■ Red guide · ▲▼ change · 0-9 number · ■ Yellow favorite · ■ Blue settings</div>
+  <div class="keys">OK channels · ■ Red guide · ■ Green last channel · ▲▼ change · 0-9 number · ■ Yellow favorite · ■ Blue settings</div>
 </div>
 
 <div id="list" class="hidden">
@@ -35,7 +35,18 @@
   <div class="cols"><span>Channel</span><span>Now</span><span>Next</span></div>
   <div id="g-items"></div>
   <div id="g-later"></div>
-  <div class="foot">▲▼ choose · OK watch · ◀▶ category · Back close · times are Philippine time</div>
+  <div class="foot">▲▼ choose · OK watch · ◀▶ category, movies on now · ■ Yellow remind me · Back close · times are Philippine time</div>
+</div>
+
+<div id="picker" class="dialog hidden"><div class="box">
+  <h2 id="p-ch"></h2>
+  <div id="p-items"></div>
+  <div class="foot">▲▼ choose · OK reminder on / off · Back close</div>
+</div></div>
+
+<div id="remind" class="hidden">
+  <div class="info"><small id="r-ch"></small><div id="r-title"></div></div>
+  <button id="r-watch" class="primary">OK Watch</button><button id="r-close">Back Not now</button>
 </div>
 
 <div id="numentry" class="hidden"></div>

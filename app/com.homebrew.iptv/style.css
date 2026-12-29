@@ -131,3 +131,21 @@ button.primary { background: var(--ph-red); border-color: #ff4d63; }
 /* white logos (logos-light.js) get a dark tile */
 img.light { background: #1b2a4e; box-shadow: 0 0 0 40px #1b2a4e; }
 .lg, #banner .logo { overflow: hidden; }
+
+/* reminders */
+.tag { font-style: normal; font-size: 17px; font-weight: bold; color: #0b1a3c; background: var(--ph-yellow); border-radius: 6px; padding: 2px 8px; margin-left: 12px; vertical-align: middle; }
+#picker h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow { display: flex; align-items: center; gap: 20px; height: 66px; padding: 0 20px; margin-bottom: 6px; border-radius: 12px; font-size: 27px; background: rgba(255,255,255,.04); }
+.prow small { width: 130px; flex: none; color: var(--ph-yellow); font-size: 23px; }
+.prow span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow.focus { background: linear-gradient(90deg, var(--ph-blue), #0a4fd6); box-shadow: 0 0 0 3px var(--ph-yellow) inset; }
+#picker .foot { margin-top: 18px; font-size: 21px; color: var(--muted); }
+#remind { position: absolute; top: 50px; right: 60px; max-width: 1300px; display: flex; align-items: center; gap: 20px; padding: 22px 30px; background: rgba(4, 18, 52, .97);
+  border: 3px solid var(--ph-yellow); border-radius: 20px; font-size: 32px; font-weight: bold; }
+#remind .info { min-width: 0; margin-right: 16px; } #remind button { flex: none; }
+#remind small { font-size: 23px; font-weight: normal; color: var(--ph-yellow); }
+#r-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow .pt.live i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--ph-red); margin-right: 12px; }
+#picker { position: absolute; inset: 0; background: rgba(0,0,0,.6); display: flex; justify-content: center; align-items: flex-start; padding-top: 150px; }
+#picker .box { width: 1100px; background: #061a45; border: 1px solid var(--line); border-radius: 24px; padding: 40px 50px; }
+#picker h2 { margin: 0 0 22px; font-size: 38px; }
