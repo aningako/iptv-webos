@@ -243,16 +243,17 @@
   // guide/guide.json is rebuilt every day on GitHub (tools/build_guide.py) from public XMLTV listings, keyed by the
   // same channel-name key the app uses (normKey); times are UTC seconds, shown here in Philippine time.
   var GUIDE_URL = 'https://raw.githubusercontent.com/aningako/iptv-webos/main/guide/guide.json';
-  var epg = {};
+  var epg = {}, guideRetry = 0;
   function loadGuide() {
     fetchText(GUIDE_URL + '?t=' + Math.floor(Date.now() / 3600e3), 60000).then(function (t) {
-      epg = (JSON.parse(t).channels) || {};
+      epg = (JSON.parse(t).channels) || {}; clearTimeout(guideRetry);
       if (!$('banner').classList.contains('hidden')) showEpg();
       if (!$('guide').classList.contains('hidden')) renderGuide();
-    }).catch(function () {});
+    }).catch(function () { clearTimeout(guideRetry); guideRetry = setTimeout(loadGuide, 60000); });   // network not up yet: try again
   }
+  function listing(ch) { return ch && (epg[normKey(ch.name)] || ch.sources.map(function (s) { return epg[normKey(s.label)]; }).filter(Boolean)[0]); }
   function nowNext(ch) {
-    var p = ch && (epg[normKey(ch.name)] || ch.sources.map(function (s) { return epg[normKey(s.label)]; }).filter(Boolean)[0]);
+    var p = listing(ch);
     if (!p) return null;
     var t = Date.now() / 1000, now = null, next = null;
     for (var i = 0; i < p.length; i++) {
@@ -287,6 +288,11 @@
     if (g === '★ Favorites') return ok.filter(isFav);
     return ok.filter(function (ch) { return ch.groups.indexOf(g) >= 0; });
   }
+  function laterHtml(ch) {   // what follows Now and Next on the chosen channel
+    var nn = nowNext(ch), p = listing(ch) || [], after = nn && nn.next ? p.indexOf(nn.next) : -1;
+    var more = after < 0 ? [] : p.slice(after + 1, after + 5);
+    return more.length ? '<b>Later</b>' + more.map(function (x) { return '<span><small>' + manilaTime(new Date(x[0] * 1000)) + '</small>' + esc(x[2]) + '</span>'; }).join('') : '';
+  }
   function renderGuide() {
     var items = guideItems();
     $('g-group').textContent = 'Guide · ' + groups[gg] + ' (' + items.length + ')';
@@ -301,6 +307,7 @@
           : '<div class="pt none">' + (nn ? 'Off air' : 'No guide information') + '</div>') +
         (nn && nn.next ? '<div class="pn"><small>' + manilaTime(new Date(nn.next[0] * 1000)) + '</small>' + esc(nn.next[2]) + '</div>' : '<div class="pn"></div>') + '</div>';
     }
+    $('g-later').innerHTML = laterHtml(items[gf]);
     $('g-items').innerHTML = html || '<div class="grow"><span class="none">No channels here.</span></div>';
     [].forEach.call($('g-items').querySelectorAll('.grow[data-i]'), function (el) {
       el.onclick = function () { gf = +el.getAttribute('data-i'); guideKey(K.OK); };
@@ -361,7 +368,7 @@
   // Logos: no Referer (imgur refuses hotlinked images that carry one), initials when a logo can't load.
   function initials(name) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join('').toUpperCase(); }
   function logoHtml(ch) {
-    return ch.logo ? '<img referrerpolicy="no-referrer" src="' + esc(ch.logo) + '" data-ini="' + esc(initials(ch.name)) + '">' : '<b>' + esc(initials(ch.name)) + '</b>';
+    return ch.logo ? '<img referrerpolicy="no-referrer"' + ((window.LIGHT_LOGOS || []).indexOf(ch.logo) >= 0 ? ' class="light"' : '') + ' src="' + esc(ch.logo) + '" data-ini="' + esc(initials(ch.name)) + '">' : '<b>' + esc(initials(ch.name)) + '</b>';
   }
   document.addEventListener('error', function (e) {
     var t = e.target;

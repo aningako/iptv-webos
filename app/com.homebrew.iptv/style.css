@@ -122,4 +122,12 @@ button.primary { background: var(--ph-red); border-color: #ff4d63; }
 .grow.cur .nm { color: var(--ph-yellow); }
 .grow.focus { background: linear-gradient(90deg, var(--ph-blue), #0a4fd6); box-shadow: 0 0 0 3px var(--ph-yellow) inset; }
 .grow .none { color: #7f8bab; font-style: italic; }
+#g-later { display: flex; gap: 14px; align-items: center; height: 84px; padding: 0 70px; margin-bottom: 12px; font-size: 24px; }
+#g-later b { color: var(--muted); margin-right: 10px; }
+#g-later span { flex: 0 1 auto; min-width: 0; padding-left: 14px; border-left: 3px solid var(--ph-blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#g-later small { display: block; color: var(--ph-yellow); font-size: 20px; }
 #guide .foot { padding: 14px 70px 26px; font-size: 21px; color: var(--muted); border-top: 1px solid var(--line); }
+
+/* white logos (logos-light.js) get a dark tile */
+img.light { background: #1b2a4e; box-shadow: 0 0 0 40px #1b2a4e; }
+.lg, #banner .logo { overflow: hidden; }

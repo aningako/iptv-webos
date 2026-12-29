@@ -5,9 +5,11 @@ Run daily by .github/workflows/guide.yml. The TV downloads the result from GitHu
 the app shows them in Philippine time.
 
 Sources (public XMLTV): epgshare01 (all sources), i.mjh.nz Samsung TV Plus and Plex.
-Channels are matched by name, the same way the app merges channels (normKey).
+Channels are matched by tvg-id or by name, the same way the app merges channels (normKey). One name often has many
+listings (countries, providers), so every candidate from every source is scored and the best one is kept: see score().
 """
-import gzip, io, json, os, re, sys, time, urllib.request
+import gzip, json, os, re, sys, time, urllib.request
+from concurrent.futures import ProcessPoolExecutor
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,11 +32,43 @@ def norm_key(n):
     return re.sub(r'[^a-z0-9]+', '', k)
 
 
+FEEDS = {'us': 'us', 'uk': 'uk', 'au': 'au', 'ca': 'ca', 'nz': 'nz', 'philippines': 'ph'}
+PRIO = ['ph', 'us', 'uk', 'sg', 'au', 'ca', 'nz', 'ie', 'my', 'in']   # English listings, preferred first
+
+
+def country(cid):
+    """Country of a listing id: "CNA.ph", "Newsmax.us2", Samsung "GBBA3300059BU", epgshare "plex.tv.X.plex" (US)."""
+    if re.match(r'[A-Z]{2}(?=[A-Z0-9]*\d)[A-Z0-9]{6,}$', cid):
+        cc = cid[:2].lower()
+    else:
+        cc = re.sub(r'\d+$', '', cid.rsplit('.', 1)[-1].lower()) if '.' in cid else ''
+    return {'gb': 'uk', 'plex': 'us'}.get(cc, cc)
+
+
+def score(cid, by_id, key, progs, home, now):
+    """How well a listing fits the channel: right feed and country, readable titles, real programmes, few gaps."""
+    cc, s = country(cid), 0.0
+    if by_id:
+        s += 60
+    if cc and cc == home:
+        s += 80                       # same name abroad can be a different channel (Premier Sports PH vs UK)
+    s += 20 - PRIO.index(cc) if cc in PRIO else (5 if not cc else 0)
+    total = filler = covered = 0
+    for a, b, title in progs:
+        total += b - a
+        covered += max(0, min(b, now + 12 * 3600) - max(a, now))
+        if b - a >= 4 * 3600 or norm_key(title) in ('', key) or re.match(r'(to be announced|tba|no (info|data|prog))|not available', title, re.I):
+            filler += b - a
+    foreign = sum(1 for p in progs if re.search(r'[^\x00-\u024f\u2000-\u22ff]', p[2]))   # Hebrew, Cyrillic, Greek...
+    return s - 60 * filler / max(1, total) - 100 * foreign / len(progs) + 30 * min(1, covered / (12 * 3600))
+
+
 def wanted():
     # The app looks up the guide by norm_key(channel name), so programmes are stored under that app key.
     # But the same name (e.g. "AMC Thrillers") exists on several providers with different schedules, so we
     # also keep each channel's tvg-id (iptv-org id, e.g. AMCThrillers.us) and match the EPG by that exact id
     # first - it points at the feed the stream actually plays - falling back to the name only when no id matches.
+    home = {}        # app key -> country of the feed the app plays first ("MovieSphere.us@UK" -> uk)
     id_to_key = {}   # exact XMLTV channel id  -> app key (norm_key of the name)
     keys = set()     # app keys, for the name fallback
     for src in CHANNEL_LISTS:
@@ -54,8 +88,10 @@ def wanted():
             tvg = (m.group(1).split('@')[0].strip() if m else '')   # "AMCThrillers.us@SD" -> "AMCThrillers.us"
             if tvg:
                 id_to_key.setdefault(tvg, key)
+                feed = m.group(1).partition('@')[2].lower()
+                home.setdefault(key, FEEDS.get(feed) or country(tvg))
     keys.discard('')
-    return id_to_key, keys
+    return id_to_key, keys, home
 
 
 def xmltv_time(s):
@@ -78,74 +114,70 @@ def _timegm(t):
     return calendar.timegm(t)
 
 
-def read_source(url, id_to_key, keys, guide, guide_q, now):
-    print('reading', url)
-    raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=600)
+def read_source(url, id_to_key, keys, now):
+    """All candidate listings in one XMLTV file: [(app key, channel id, matched by id, programmes)]."""
+    raw = open(url, 'rb') if os.path.exists(url) else \
+        urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=600)
     stream = gzip.GzipFile(fileobj=raw) if url.endswith('.gz') else raw
-    PRIO = ['ph', 'us', 'uk', 'sg', 'au', 'ca', 'nz', 'ie', 'my', 'in']   # prefer listings from these countries
-    def prio(cid):
-        cc = (cid or '').rsplit('.', 1)[-1].lower()
-        return PRIO.index(cc) if cc in PRIO else len(PRIO)
-    id2key, cand, progs, root = {}, {}, {}, None   # cand[app_key] = list of (channel id, quality) in this source
+    match, progs, root, note = {}, {}, None, ''
     try:
-      for ev, el in ET.iterparse(stream, events=('start', 'end')):
-        if ev == 'start':
-            if root is None: root = el
-            continue
-        if el.tag == 'channel':
-            cid = el.get('id')
-            ak = q = None
-            if cid in id_to_key:                              # exact tvg-id match: the right feed
-                ak, q = id_to_key[cid], 'id'
-            else:
-                for dn in el.findall('display-name'):         # fall back to matching the name
-                    k = norm_key(dn.text or '')
-                    if k in keys: ak, q = k, 'name'; break
-            if ak:
-                id2key[cid] = ak; cand.setdefault(ak, []).append((cid, q))
-            el.clear()
-        elif el.tag == 'programme':
-            cid = el.get('channel')
-            if cid in id2key:
-                start, stop = xmltv_time(el.get('start')), xmltv_time(el.get('stop'))
-                if start and stop and stop > now - BEFORE and start < now + AFTER:
-                    title = (el.findtext('title') or '').strip()
-                    if title:
-                        progs.setdefault(cid, []).append([start, stop, title[:80]])
-            el.clear()
-            root.clear()                                      # keep memory flat on a 1.9 GB stream
-    except (ET.ParseError, EOFError, OSError) as e:           # cut-off or broken file: keep what was read
-        print('  stopped early (%s); keeping what was read' % e)
-    chans = added = 0
-    for k, lst in cand.items():
-        # best candidate for this channel: an id match beats a name match, then the preferred country
-        lst.sort(key=lambda t: (0 if t[1] == 'id' else 1, prio(t[0])))
-        for cid, q in lst:
-            if len(progs.get(cid, [])) < 2:
+        for ev, el in ET.iterparse(stream, events=('start', 'end')):
+            if ev == 'start':
+                if root is None: root = el
                 continue
-            # keep the best we've seen across sources: first by-id wins; a by-id upgrades an earlier by-name
-            if k in guide_q and not (q == 'id' and guide_q[k] == 'name'):
-                break
-            out, last = [], 0
-            for p in sorted(progs[cid]):                      # drop overlapping/duplicate entries
-                if p[0] >= last - 60:
-                    out.append(p); last = p[1]
-            guide[k] = out[:PER_CHANNEL]; guide_q[k] = q
-            chans += 1; added += len(out)
-            break
-    print('  channels matched: %d, programmes kept: %d' % (chans, added))
+            if el.tag == 'channel':
+                cid = el.get('id')
+                if cid in id_to_key:                              # exact tvg-id match: the right feed
+                    match[cid] = (id_to_key[cid], True)
+                else:
+                    for dn in el.findall('display-name'):         # fall back to matching the name
+                        k = norm_key(dn.text or '')
+                        if k in keys: match[cid] = (k, False); break
+                el.clear()
+            elif el.tag == 'programme':
+                cid = el.get('channel')
+                if cid in match:
+                    start, stop = xmltv_time(el.get('start')), xmltv_time(el.get('stop'))
+                    if start and stop and stop > max(start, now - BEFORE) and start < now + AFTER:
+                        title = ' '.join((el.findtext('title') or '').split())
+                        if title:
+                            progs.setdefault(cid, []).append([start, stop, title[:80]])
+                el.clear()
+                root.clear()                                      # keep memory flat on a 1.9 GB stream
+    except (ET.ParseError, EOFError, OSError) as e:               # cut-off or broken file: keep what was read
+        note = ' | stopped early (%s), kept what was read' % e
+    out = []
+    for cid, lst in progs.items():
+        clean, last = [], 0
+        for p in sorted(lst):                                     # drop overlapping/duplicate entries
+            if p[0] >= last - 60:
+                clean.append(p); last = p[1]
+        if len(clean) >= 2:
+            out.append((match[cid][0], cid, match[cid][1], clean[:PER_CHANNEL]))
+    return out, '%d candidate listings%s' % (len(out), note)
 
 
 def main():
     now = int(time.time())
-    id_to_key, keys = wanted()
+    id_to_key, keys, home = wanted()
     print('channel names to match:', len(keys), '| tvg-ids:', len(id_to_key))
-    guide, guide_q = {}, {}
-    for url in SOURCES:
-        try:
-            read_source(url, id_to_key, keys, guide, guide_q, now)
-        except Exception as e:
-            print('  source failed:', e)
+    best = {}   # app key -> (score, channel id, programmes)
+    with ProcessPoolExecutor(len(SOURCES)) as pool:
+        jobs = [(url, pool.submit(read_source, url, id_to_key, keys, now)) for url in SOURCES]
+        for url, job in jobs:                                     # in SOURCES order: an earlier source wins a tie
+            try:
+                found, note = job.result()
+            except Exception as e:
+                print('source failed:', url, e); continue
+            print('%s: %s' % (url, note))
+            for key, cid, by_id, progs in found:
+                sc = score(cid, by_id, key, progs, home.get(key, ''), now)
+                if key not in best or sc > best[key][0]:
+                    best[key] = (sc, cid, progs)
+    guide = {k: v[2] for k, v in best.items()}
+    if '--why' in sys.argv:
+        for k in sorted(best):
+            print('  %-28s %6.1f  %s' % (k, best[k][0], best[k][1]))
     fresh = len(guide)
     if not fresh:
         sys.exit('no listings from any source; keeping the previous guide')
@@ -167,6 +199,7 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 1:          # local test: use downloaded files instead of URLs
-        SOURCES = sys.argv[1:]
+    files = [a for a in sys.argv[1:] if a != '--why']   # local test: downloaded files instead of URLs; --why lists the picks
+    if files:
+        SOURCES = files
     main()
