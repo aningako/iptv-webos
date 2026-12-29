@@ -13,18 +13,18 @@
       "manifestUrl": "https://raw.githubusercontent.com/aningako/iptv-webos/main/repo/manifest.json",
       "manifest": {
         "id": "com.homebrew.iptv",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "type": "web",
         "title": "IPTV Player",
         "appDescription": "IPTV player for LG webOS TVs: free Philippine, English movie and news channels in 1080p, channel list with categories and favorites, scan for new English channels, Philippine flag theme. Created by aning and Cipher Amir with Claude.",
         "iconUri": "https://raw.githubusercontent.com/aningako/iptv-webos/main/app/com.homebrew.iptv/largeIcon.png",
         "sourceUrl": "https://github.com/aningako/iptv-webos",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/aningako/iptv-webos/releases/download/v1.2.0/com.homebrew.iptv_1.2.0_all.ipk",
+        "ipkUrl": "https://github.com/aningako/iptv-webos/releases/download/v1.2.1/com.homebrew.iptv_1.2.1_all.ipk",
         "ipkHash": {
-          "sha256": "efeae10d58f83ebe09fa8aadc37c951ea46ca4d1a1043e4fa7d4f32beb0eb773"
+          "sha256": "8cd1c45f96382b82a7a063fb504379a56d9de6f8d5af7388334bff4f76d1dbe3"
         },
-        "ipkSize": 2676780
+        "ipkSize": 2676804
       },
       "requirements": {
         "webosRelease": ">=5.0"
